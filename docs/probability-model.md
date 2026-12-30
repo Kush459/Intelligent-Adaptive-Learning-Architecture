@@ -1,0 +1,3 @@
+# Conditional probability, difficulty, and expected value
+
+IALA estimates `P(success | time, difficulty, prerequisite readiness)` as a weighted normalized score: 35% time coverage, 25% difficulty ease, 20% prerequisite readiness, 10% learner level fit, and 10% earlier performance. Inputs are clamped to 0–1. Risk is Low ≥.80, Moderate ≥.60, High ≥.40, otherwise Very High; all are configurable. Difficulty combines 45% LLM difficulty, 15% prerequisite count, 20% expected hours, 10% learner mismatch, and 10% dependency depth. Alternative plans use `E[X]=ΣxP(X=x)` and select the maximum expected outcome.
