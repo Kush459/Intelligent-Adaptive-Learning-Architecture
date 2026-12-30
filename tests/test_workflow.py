@@ -1,21 +1,41 @@
-import os
-import tempfile
 import unittest
+import uuid
 from app import create_app
-from iala.models import LearnerProfile, Topic
 
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.db_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False); self.db_file.close()
-        flask_app = create_app({"database_path": self.db_file.name})
-        llm = flask_app.extensions["iala_service"].llm
+        self.email = f"test-{uuid.uuid4().hex[:8]}@example.com"
+        flask_app = create_app()
+        self.service = flask_app.extensions["iala_service"]
+        llm = self.service.llm
         llm.generate = lambda profile: (llm._fallback(profile), "test fallback")
         self.app = flask_app.test_client()
-        registration = self.app.post("/", data={"name": "Test Learner", "email": "test@example.com", "password": "secure-pass"}, follow_redirects=False)
+        registration = self.app.post(
+            "/",
+            data={"name": "Test Learner", "email": self.email, "password": "secure-pass"},
+            follow_redirects=False,
+        )
         self.assertEqual(registration.status_code, 302)
 
-    def tearDown(self): os.unlink(self.db_file.name)
+    def tearDown(self):
+        with self.service.db.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM users WHERE email = %s", (self.email,))
+                user = cur.fetchone()
+                if user:
+                    uid = user["id"]
+                    cur.execute("SELECT id, goal_id FROM roadmaps WHERE user_id = %s", (uid,))
+                    roadmaps = cur.fetchall()
+                    for r in roadmaps:
+                        cur.execute("DELETE FROM quiz_attempts WHERE roadmap_id = %s", (r["id"],))
+                        cur.execute("DELETE FROM topic_mastery WHERE roadmap_id = %s", (r["id"],))
+                        cur.execute("DELETE FROM adaptations WHERE roadmap_id = %s", (r["id"],))
+                        cur.execute("DELETE FROM module_attempts WHERE roadmap_id = %s", (r["id"],))
+                        cur.execute("DELETE FROM todos WHERE roadmap_id = %s", (r["id"],))
+                        cur.execute("DELETE FROM roadmaps WHERE id = %s", (r["id"],))
+                        cur.execute("DELETE FROM learning_goals WHERE id = %s", (r["goal_id"],))
+                    cur.execute("DELETE FROM users WHERE id = %s", (uid,))
 
     def test_zero_hours_and_adaptive_quiz_workflow(self):
         response = self.app.post("/api/roadmaps", json={"subject":"Machine Learning","current_level":"beginner","target_level":"intermediate","study_hours_per_day":0,"duration_days":30})
@@ -26,7 +46,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(quiz.status_code, 200); self.assertGreater(quiz.get_json()["posterior_mastery"], .5)
 
     def test_empty_and_duplicate_llm_structures_are_rejected(self):
-        client = create_app({"database_path": self.db_file.name}).extensions["iala_service"].llm
+        client = create_app().extensions["iala_service"].llm
         with self.assertRaises(ValueError): client._validate({"topics": []})
         topic = {"title":"A","description":"x","difficulty":1,"estimated_hours":1}
         with self.assertRaises(ValueError): client._validate({"topics":[topic, topic]})

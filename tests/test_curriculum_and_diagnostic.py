@@ -50,7 +50,7 @@ class CurriculumAndDiagnosticTests(unittest.TestCase):
         self.assertTrue(any("statistics" in t for t in topics) or "statistics" in all_text or "variance" in all_text or "mean" in all_text)
 
     def test_flask_diagnostic_generate_endpoint_returns_ten_questions(self):
-        app = create_app({"database_path": "iala.db"})
+        app = create_app()
         with app.test_client() as c:
             with c.session_transaction() as sess:
                 sess["user_id"] = 1
@@ -139,15 +139,20 @@ class CurriculumAndDiagnosticTests(unittest.TestCase):
         self.assertIn("DO NOT use generic single-word titles like \"Foundations\"", prompt)
 
     def test_adaptation_notice_and_mastery_propagation(self):
-        import tempfile
-        import os
+        from iala.config import settings
 
-        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
-            tmp_path = tmp.name
+        db = Database(
+            host=settings.mysql_host,
+            port=settings.mysql_port,
+            user=settings.mysql_user,
+            password=settings.mysql_password,
+            database=settings.mysql_database,
+        )
+        db.initialize()
+        created_roadmap_ids = []
+        created_goal_ids = []
 
         try:
-            db = Database(tmp_path)
-            db.initialize()
             prob = ProbabilityService({"low": 0.8, "moderate": 0.6, "high": 0.4})
             service = IALAService(db, self.client, prob)
 
@@ -163,6 +168,7 @@ class CurriculumAndDiagnosticTests(unittest.TestCase):
             # Create parent roadmap
             parent = service.create_roadmap(profile, user_id=1)
             parent_id = parent["roadmap_id"]
+            created_roadmap_ids.append(parent_id)
 
             # Adapt roadmap with knowledge state (e.g. low mastery in NumPy, high in Python)
             knowledge_state = {
@@ -176,6 +182,7 @@ class CurriculumAndDiagnosticTests(unittest.TestCase):
                 parent_roadmap_id=parent_id,
                 knowledge_state=knowledge_state,
             )
+            created_roadmap_ids.append(adapted["roadmap_id"])
 
             # Verify adaptation notice exists and is descriptive
             self.assertIsNotNone(adapted.get("adaptation_notice"))
@@ -189,8 +196,18 @@ class CurriculumAndDiagnosticTests(unittest.TestCase):
             self.assertIn("adaptation_notice", adapted["curriculum"])
             self.assertEqual(adapted["curriculum"]["adaptation_notice"], notice)
         finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+            if created_roadmap_ids:
+                with db.connection() as conn:
+                    with conn.cursor() as cur:
+                        for rid in created_roadmap_ids:
+                            cur.execute("SELECT goal_id FROM roadmaps WHERE id = %s", (rid,))
+                            row = cur.fetchone()
+                            if row:
+                                created_goal_ids.append(row["goal_id"])
+                            cur.execute("DELETE FROM todos WHERE roadmap_id = %s", (rid,))
+                            cur.execute("DELETE FROM roadmaps WHERE id = %s", (rid,))
+                        for gid in created_goal_ids:
+                            cur.execute("DELETE FROM learning_goals WHERE id = %s", (gid,))
 
 
 if __name__ == "__main__":

@@ -89,7 +89,13 @@ def create_app(test_config=None):
         else type("Config", (), {**settings.__dict__, **test_config})()
     )
 
-    db = Database(config.database_path)
+    db = Database(
+        host=config.mysql_host,
+        port=config.mysql_port,
+        user=config.mysql_user,
+        password=config.mysql_password,
+        database=config.mysql_database,
+    )
     db.initialize()
 
     llm = OllamaRoadmapClient(
@@ -493,16 +499,7 @@ def create_app(test_config=None):
         }
 
         # ---------- Quiz attempts ----------
-        with service.db.connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT id, topic_id, score, total, prior, posterior, created_at
-                FROM quiz_attempts
-                WHERE roadmap_id = ?
-                ORDER BY id ASC
-                """,
-                (roadmap_id,),
-            ).fetchall()
+        rows = service.db.get_quiz_attempts(roadmap_id)
 
         attempts = [
             {
@@ -519,16 +516,7 @@ def create_app(test_config=None):
 
         # If no direct quiz_attempts, bridge module_attempts
         if not attempts:
-            with service.db.connection() as conn:
-                m_rows = conn.execute(
-                    """
-                    SELECT id, module_index, score, total, success_rate, passed, created_at
-                    FROM module_attempts
-                    WHERE roadmap_id = ?
-                    ORDER BY id ASC
-                    """,
-                    (roadmap_id,),
-                ).fetchall()
+            m_rows = service.db.get_module_attempts(roadmap_id)
             if m_rows:
                 curr_prior = 0.5
                 curriculum = record.get("curriculum") or {}

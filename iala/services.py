@@ -263,16 +263,7 @@ class IALAService:
 
         curriculum = record.get("curriculum") or {}
 
-        with self.db.connection() as conn:
-            conn.execute(
-                """
-                DELETE FROM todos
-                WHERE roadmap_id = ?
-                  AND user_id = ?
-                  AND week_number > 0
-                """,
-                (roadmap_id, user_id),
-            )
+        self.db.delete_module_todos(roadmap_id, user_id)
 
         new_todos = self._auto_generate_todos(
             roadmap_id=roadmap_id,

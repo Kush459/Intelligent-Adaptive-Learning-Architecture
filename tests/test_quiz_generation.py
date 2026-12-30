@@ -97,7 +97,7 @@ class QuizGenerationTests(unittest.TestCase):
             self.assertNotIn(q["question"].lower(), [s.lower() for s in seen_texts])
 
     def test_flask_module_quiz_endpoint_for_java_roadmap(self):
-        app = create_app({"database_path": "iala.db"})
+        app = create_app()
         with app.test_client() as client:
             with client.session_transaction() as sess:
                 sess["user_id"] = 3

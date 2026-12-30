@@ -1,25 +1,43 @@
 import json
-import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any
+
+import pymysql
+from pymysql.cursors import DictCursor
 
 
 class Database:
     """
-    SQLite persistence layer for IALA.
-
-    Existing databases are migrated in place. Tables are never unnecessarily
-    recreated.
+    MySQL persistence layer for IALA.
     """
 
-    def __init__(self, path: str):
-        self.path = path
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 3306,
+        user: str = "iala_user",
+        password: str = "",
+        database: str = "iala",
+    ):
+        self.host = host
+        self.port = int(port)
+        self.user = user
+        self.password = password
+        self.database = database
 
     @contextmanager
     def connection(self):
-        conn = sqlite3.connect(self.path)
-        conn.row_factory = sqlite3.Row
+        conn = pymysql.connect(
+            host=self.host,
+            port=self.port,
+            user=self.user,
+            password=self.password,
+            database=self.database,
+            charset="utf8mb4",
+            cursorclass=DictCursor,
+            autocommit=False,
+            connect_timeout=10,
+        )
         try:
             yield conn
             conn.commit()
@@ -30,114 +48,113 @@ class Database:
             conn.close()
 
     # ------------------------------------------------------------------
-    # Initialization / migration
+    # Initialization
     # ------------------------------------------------------------------
 
     def initialize(self):
-
+        statements = [
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(255) NOT NULL,
+                email VARCHAR(255) NOT NULL UNIQUE,
+                password_hash VARCHAR(255) NOT NULL,
+                created_at VARCHAR(64) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS learning_goals (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                profile_json LONGTEXT NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                user_id INT NULL,
+                INDEX idx_learning_goals_user (user_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS roadmaps (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                goal_id INT NOT NULL,
+                source TEXT NOT NULL,
+                original_json LONGTEXT NOT NULL,
+                optimized_json LONGTEXT NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                curriculum_json LONGTEXT NULL,
+                user_id INT NULL,
+                parent_roadmap_id INT NULL,
+                INDEX idx_roadmaps_user (user_id),
+                FOREIGN KEY (goal_id) REFERENCES learning_goals(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS topic_mastery (
+                roadmap_id INT NOT NULL,
+                topic_id VARCHAR(191) NOT NULL,
+                mastery DOUBLE NOT NULL,
+                updated_at VARCHAR(64) NOT NULL,
+                PRIMARY KEY (roadmap_id, topic_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS quiz_attempts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                roadmap_id INT NOT NULL,
+                topic_id VARCHAR(191) NOT NULL,
+                score INT NOT NULL,
+                total INT NOT NULL,
+                binomial_json LONGTEXT NOT NULL,
+                prior DOUBLE NOT NULL,
+                posterior DOUBLE NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                INDEX idx_quiz_attempts_roadmap (roadmap_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS adaptations (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                roadmap_id INT NOT NULL,
+                reason TEXT NOT NULL,
+                details_json LONGTEXT NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                INDEX idx_adaptations_roadmap (roadmap_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS todos (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                roadmap_id INT NOT NULL,
+                user_id INT NULL,
+                week_number INT NOT NULL,
+                title VARCHAR(500) NOT NULL,
+                due_date VARCHAR(32) NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'pending',
+                created_at VARCHAR(64) NOT NULL,
+                updated_at VARCHAR(64) NOT NULL,
+                INDEX idx_todos_roadmap (roadmap_id),
+                INDEX idx_todos_user (user_id),
+                FOREIGN KEY (roadmap_id) REFERENCES roadmaps(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS module_attempts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                roadmap_id INT NOT NULL,
+                user_id INT NULL,
+                module_index INT NOT NULL,
+                score INT NOT NULL,
+                total INT NOT NULL,
+                success_rate DOUBLE NOT NULL,
+                passed TINYINT(1) NOT NULL,
+                created_at VARCHAR(64) NOT NULL,
+                INDEX idx_module_attempts_roadmap (roadmap_id, module_index),
+                FOREIGN KEY (roadmap_id) REFERENCES roadmaps(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """,
+        ]
         with self.connection() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    email TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS learning_goals (
-                    id INTEGER PRIMARY KEY,
-                    profile_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS roadmaps (
-                    id INTEGER PRIMARY KEY,
-                    goal_id INTEGER NOT NULL,
-                    source TEXT NOT NULL,
-                    original_json TEXT NOT NULL,
-                    optimized_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    FOREIGN KEY(goal_id) REFERENCES learning_goals(id)
-                );
-
-                CREATE TABLE IF NOT EXISTS topic_mastery (
-                    roadmap_id INTEGER NOT NULL,
-                    topic_id TEXT NOT NULL,
-                    mastery REAL NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    PRIMARY KEY(roadmap_id, topic_id)
-                );
-
-                CREATE TABLE IF NOT EXISTS quiz_attempts (
-                    id INTEGER PRIMARY KEY,
-                    roadmap_id INTEGER NOT NULL,
-                    topic_id TEXT NOT NULL,
-                    score INTEGER NOT NULL,
-                    total INTEGER NOT NULL,
-                    binomial_json TEXT NOT NULL,
-                    prior REAL NOT NULL,
-                    posterior REAL NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS adaptations (
-                    id INTEGER PRIMARY KEY,
-                    roadmap_id INTEGER NOT NULL,
-                    reason TEXT NOT NULL,
-                    details_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS todos (
-                    id INTEGER PRIMARY KEY,
-                    roadmap_id INTEGER NOT NULL,
-                    user_id INTEGER,
-                    week_number INTEGER NOT NULL,
-                    title TEXT NOT NULL,
-                    due_date TEXT,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    FOREIGN KEY(roadmap_id) REFERENCES roadmaps(id)
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_todos_roadmap
-                    ON todos(roadmap_id);
-
-                CREATE INDEX IF NOT EXISTS idx_todos_user
-                    ON todos(user_id);
-
-                CREATE TABLE IF NOT EXISTS module_attempts (
-                    id INTEGER PRIMARY KEY,
-                    roadmap_id INTEGER NOT NULL,
-                    user_id INTEGER,
-                    module_index INTEGER NOT NULL,
-                    score INTEGER NOT NULL,
-                    total INTEGER NOT NULL,
-                    success_rate REAL NOT NULL,
-                    passed INTEGER NOT NULL,
-                    created_at TEXT NOT NULL,
-                    FOREIGN KEY(roadmap_id) REFERENCES roadmaps(id)
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_module_attempts_roadmap
-                    ON module_attempts(roadmap_id, module_index);
-                """
-            )
-
-            self._add_column_if_missing(conn, "learning_goals", "user_id", "INTEGER")
-            self._add_column_if_missing(conn, "roadmaps", "curriculum_json", "TEXT")
-            self._add_column_if_missing(conn, "roadmaps", "user_id", "INTEGER")
-            self._add_column_if_missing(conn, "roadmaps", "parent_roadmap_id", "INTEGER")
-
-    @staticmethod
-    def _add_column_if_missing(conn, table, column, definition):
-        columns = conn.execute(f"PRAGMA table_info({table})").fetchall()
-        existing = {row["name"] for row in columns}
-        if column not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            with conn.cursor() as cur:
+                for sql in statements:
+                    cur.execute(sql)
 
     # ------------------------------------------------------------------
     # Users
@@ -146,23 +163,26 @@ class Database:
     def create_user(self, name, email, password_hash):
         try:
             with self.connection() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO users(name, email, password_hash, created_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (name, email, password_hash, datetime.now(timezone.utc).isoformat()),
-                )
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO users(name, email, password_hash, created_at)
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        (name, email, password_hash, datetime.now(timezone.utc).isoformat()),
+                    )
             return True
-        except sqlite3.IntegrityError:
+        except pymysql.err.IntegrityError:
             return False
 
     def get_user_by_email(self, email):
         with self.connection() as conn:
-            return conn.execute(
-                "SELECT id, name, email, password_hash FROM users WHERE email = ?",
-                (email,),
-            ).fetchone()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, name, email, password_hash FROM users WHERE email = %s",
+                    (email,),
+                )
+                return cur.fetchone()
 
     # ------------------------------------------------------------------
     # Roadmap creation
@@ -180,31 +200,32 @@ class Database:
     ):
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as conn:
-            goal_cursor = conn.execute(
-                """
-                INSERT INTO learning_goals(profile_json, created_at, user_id)
-                VALUES (?, ?, ?)
-                """,
-                (json.dumps(profile), now, user_id),
-            )
-            goal_id = goal_cursor.lastrowid
-
-            roadmap_cursor = conn.execute(
-                """
-                INSERT INTO roadmaps(
-                    goal_id, source, original_json, optimized_json,
-                    created_at, curriculum_json, user_id, parent_roadmap_id
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO learning_goals(profile_json, created_at, user_id)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (json.dumps(profile), now, user_id),
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    goal_id, source,
-                    json.dumps(original), json.dumps(optimized), now,
-                    json.dumps(curriculum) if curriculum is not None else None,
-                    user_id, parent_roadmap_id,
-                ),
-            )
-            return int(roadmap_cursor.lastrowid)
+                goal_id = cur.lastrowid
+
+                cur.execute(
+                    """
+                    INSERT INTO roadmaps(
+                        goal_id, source, original_json, optimized_json,
+                        created_at, curriculum_json, user_id, parent_roadmap_id
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        goal_id, source,
+                        json.dumps(original), json.dumps(optimized), now,
+                        json.dumps(curriculum) if curriculum is not None else None,
+                        user_id, parent_roadmap_id,
+                    ),
+                )
+                return int(cur.lastrowid)
 
     # ------------------------------------------------------------------
     # Roadmap retrieval
@@ -212,44 +233,43 @@ class Database:
 
     def get_roadmap(self, roadmap_id, user_id=None):
         with self.connection() as conn:
-            if user_id is None:
-                row = conn.execute(
-                    "SELECT * FROM roadmaps WHERE id = ?", (roadmap_id,),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT * FROM roadmaps WHERE id = ? AND user_id = ?",
-                    (roadmap_id, user_id),
-                ).fetchone()
+            with conn.cursor() as cur:
+                if user_id is None:
+                    cur.execute("SELECT * FROM roadmaps WHERE id = %s", (roadmap_id,))
+                else:
+                    cur.execute(
+                        "SELECT * FROM roadmaps WHERE id = %s AND user_id = %s",
+                        (roadmap_id, user_id),
+                    )
+                row = cur.fetchone()
 
-            if not row:
-                return None
+                if not row:
+                    return None
 
-            profile = conn.execute(
-                "SELECT profile_json FROM learning_goals WHERE id = ?",
-                (row["goal_id"],),
-            ).fetchone()
+                cur.execute(
+                    "SELECT profile_json FROM learning_goals WHERE id = %s",
+                    (row["goal_id"],),
+                )
+                profile = cur.fetchone()
 
-            mastery_rows = conn.execute(
-                "SELECT topic_id, mastery FROM topic_mastery WHERE roadmap_id = ?",
-                (roadmap_id,),
-            ).fetchall()
+                cur.execute(
+                    "SELECT topic_id, mastery FROM topic_mastery WHERE roadmap_id = %s",
+                    (roadmap_id,),
+                )
+                mastery_rows = cur.fetchall()
 
             curriculum = None
-            if "curriculum_json" in row.keys():
-                raw = row["curriculum_json"]
-                if raw:
-                    try:
-                        curriculum = json.loads(raw)
-                    except (TypeError, json.JSONDecodeError):
-                        curriculum = None
-
-            parent_id = row["parent_roadmap_id"] if "parent_roadmap_id" in row.keys() else None
+            raw = row.get("curriculum_json")
+            if raw:
+                try:
+                    curriculum = json.loads(raw)
+                except (TypeError, json.JSONDecodeError):
+                    curriculum = None
 
             return {
                 "id": row["id"],
-                "user_id": row["user_id"] if "user_id" in row.keys() else None,
-                "parent_roadmap_id": parent_id,
+                "user_id": row.get("user_id"),
+                "parent_roadmap_id": row.get("parent_roadmap_id"),
                 "profile": json.loads(profile["profile_json"]),
                 "source": row["source"],
                 "original": json.loads(row["original_json"]),
@@ -260,11 +280,13 @@ class Database:
 
     def get_latest_roadmap_id(self, user_id):
         with self.connection() as conn:
-            row = conn.execute(
-                "SELECT id FROM roadmaps WHERE user_id = ? ORDER BY id DESC LIMIT 1",
-                (user_id,),
-            ).fetchone()
-            return int(row["id"]) if row else None
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM roadmaps WHERE user_id = %s ORDER BY id DESC LIMIT 1",
+                    (user_id,),
+                )
+                row = cur.fetchone()
+                return int(row["id"]) if row else None
 
     # ------------------------------------------------------------------
     # Quiz / mastery / adaptation
@@ -276,37 +298,53 @@ class Database:
     ):
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO quiz_attempts(
-                    roadmap_id, topic_id, score, total,
-                    binomial_json, prior, posterior, created_at
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO quiz_attempts(
+                        roadmap_id, topic_id, score, total,
+                        binomial_json, prior, posterior, created_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (roadmap_id, topic_id, score, total,
+                     json.dumps(binomial), prior, posterior, now),
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (roadmap_id, topic_id, score, total,
-                 json.dumps(binomial), prior, posterior, now),
-            )
-            conn.execute(
-                """
-                INSERT INTO topic_mastery(roadmap_id, topic_id, mastery, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(roadmap_id, topic_id)
-                DO UPDATE SET mastery = excluded.mastery, updated_at = excluded.updated_at
-                """,
-                (roadmap_id, topic_id, posterior, now),
-            )
-            conn.execute(
-                "UPDATE roadmaps SET optimized_json = ? WHERE id = ?",
-                (json.dumps(optimized), roadmap_id),
-            )
-            conn.execute(
-                """
-                INSERT INTO adaptations(roadmap_id, reason, details_json, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (roadmap_id, reason, json.dumps(optimized), now),
-            )
+                cur.execute(
+                    """
+                    INSERT INTO topic_mastery(roadmap_id, topic_id, mastery, updated_at)
+                    VALUES (%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                        mastery = VALUES(mastery),
+                        updated_at = VALUES(updated_at)
+                    """,
+                    (roadmap_id, topic_id, posterior, now),
+                )
+                cur.execute(
+                    "UPDATE roadmaps SET optimized_json = %s WHERE id = %s",
+                    (json.dumps(optimized), roadmap_id),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO adaptations(roadmap_id, reason, details_json, created_at)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (roadmap_id, reason, json.dumps(optimized), now),
+                )
+
+    def get_quiz_attempts(self, roadmap_id):
+        with self.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, topic_id, score, total, prior, posterior, created_at
+                    FROM quiz_attempts
+                    WHERE roadmap_id = %s
+                    ORDER BY id ASC
+                    """,
+                    (roadmap_id,),
+                )
+                return cur.fetchall()
 
     # ------------------------------------------------------------------
     # To-dos
@@ -317,45 +355,48 @@ class Database:
             return 0
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as conn:
-            inserted = 0
-            for item in todos:
-                try:
-                    week_number = int(item.get("week_number", 0))
-                except (TypeError, ValueError):
-                    continue
-                title = str(item.get("title", "")).strip()
-                if not title:
-                    continue
-                due_date = item.get("due_date")
-                if due_date is not None:
-                    due_date = str(due_date).strip() or None
-                status = str(item.get("status", "pending")).strip() or "pending"
-                conn.execute(
-                    """
-                    INSERT INTO todos(
-                        roadmap_id, user_id, week_number, title,
-                        due_date, status, created_at, updated_at
+            with conn.cursor() as cur:
+                inserted = 0
+                for item in todos:
+                    try:
+                        week_number = int(item.get("week_number", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    title = str(item.get("title", "")).strip()
+                    if not title:
+                        continue
+                    due_date = item.get("due_date")
+                    if due_date is not None:
+                        due_date = str(due_date).strip() or None
+                    status = str(item.get("status", "pending")).strip() or "pending"
+                    cur.execute(
+                        """
+                        INSERT INTO todos(
+                            roadmap_id, user_id, week_number, title,
+                            due_date, status, created_at, updated_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (roadmap_id, user_id, week_number, title,
+                         due_date, status, now, now),
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (roadmap_id, user_id, week_number, title,
-                     due_date, status, now, now),
-                )
-                inserted += 1
-            return inserted
+                    inserted += 1
+                return inserted
 
     def get_todos(self, roadmap_id, user_id=None):
         with self.connection() as conn:
-            if user_id is None:
-                rows = conn.execute(
-                    "SELECT * FROM todos WHERE roadmap_id = ? ORDER BY week_number ASC, id ASC",
-                    (roadmap_id,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM todos WHERE roadmap_id = ? AND user_id = ? ORDER BY week_number ASC, id ASC",
-                    (roadmap_id, user_id),
-                ).fetchall()
+            with conn.cursor() as cur:
+                if user_id is None:
+                    cur.execute(
+                        "SELECT * FROM todos WHERE roadmap_id = %s ORDER BY week_number ASC, id ASC",
+                        (roadmap_id,),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT * FROM todos WHERE roadmap_id = %s AND user_id = %s ORDER BY week_number ASC, id ASC",
+                        (roadmap_id, user_id),
+                    )
+                rows = cur.fetchall()
 
             return [
                 {
@@ -372,44 +413,62 @@ class Database:
                 for row in rows
             ]
 
+    def delete_module_todos(self, roadmap_id, user_id):
+        with self.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM todos
+                    WHERE roadmap_id = %s
+                      AND user_id = %s
+                      AND week_number > 0
+                    """,
+                    (roadmap_id, user_id),
+                )
+                return cur.rowcount
+
     def update_todo_status(self, todo_id, status, user_id=None):
         status = str(status).strip().lower()
         if status not in {"pending", "done", "skipped"}:
             raise ValueError("status must be one of: pending, done, skipped")
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as conn:
-            if user_id is None:
-                cursor = conn.execute(
-                    "UPDATE todos SET status = ?, updated_at = ? WHERE id = ?",
-                    (status, now, todo_id),
-                )
-            else:
-                cursor = conn.execute(
-                    "UPDATE todos SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-                    (status, now, todo_id, user_id),
-                )
-            return cursor.rowcount > 0
+            with conn.cursor() as cur:
+                if user_id is None:
+                    cur.execute(
+                        "UPDATE todos SET status = %s, updated_at = %s WHERE id = %s",
+                        (status, now, todo_id),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE todos SET status = %s, updated_at = %s WHERE id = %s AND user_id = %s",
+                        (status, now, todo_id, user_id),
+                    )
+                return cur.rowcount > 0
 
     def delete_todo(self, todo_id, user_id=None):
         with self.connection() as conn:
-            if user_id is None:
-                cursor = conn.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
-            else:
-                cursor = conn.execute(
-                    "DELETE FROM todos WHERE id = ? AND user_id = ?",
-                    (todo_id, user_id),
-                )
-            return cursor.rowcount > 0
+            with conn.cursor() as cur:
+                if user_id is None:
+                    cur.execute("DELETE FROM todos WHERE id = %s", (todo_id,))
+                else:
+                    cur.execute(
+                        "DELETE FROM todos WHERE id = %s AND user_id = %s",
+                        (todo_id, user_id),
+                    )
+                return cur.rowcount > 0
 
     def get_todo(self, todo_id, user_id=None):
         with self.connection() as conn:
-            if user_id is None:
-                row = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT * FROM todos WHERE id = ? AND user_id = ?",
-                    (todo_id, user_id),
-                ).fetchone()
+            with conn.cursor() as cur:
+                if user_id is None:
+                    cur.execute("SELECT * FROM todos WHERE id = %s", (todo_id,))
+                else:
+                    cur.execute(
+                        "SELECT * FROM todos WHERE id = %s AND user_id = %s",
+                        (todo_id, user_id),
+                    )
+                row = cur.fetchone()
             if not row:
                 return None
             return {
@@ -425,7 +484,7 @@ class Database:
             }
 
     # ------------------------------------------------------------------
-    # Module attempts (NEW)
+    # Module attempts
     # ------------------------------------------------------------------
 
     def record_module_attempt(
@@ -437,17 +496,32 @@ class Database:
             passed = 1 if success_rate >= 0.75 else 0
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO module_attempts(
-                    roadmap_id, user_id, module_index,
-                    score, total, success_rate, passed, created_at
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO module_attempts(
+                        roadmap_id, user_id, module_index,
+                        score, total, success_rate, passed, created_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (roadmap_id, user_id, module_index,
+                     score, total, round(success_rate, 4), int(passed), now),
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (roadmap_id, user_id, module_index,
-                 score, total, round(success_rate, 4), int(passed), now),
-            )
+
+    def get_module_attempts(self, roadmap_id):
+        with self.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, module_index, score, total, success_rate, passed, created_at
+                    FROM module_attempts
+                    WHERE roadmap_id = %s
+                    ORDER BY id ASC
+                    """,
+                    (roadmap_id,),
+                )
+                return cur.fetchall()
 
     def get_latest_module_attempts(self, roadmap_id):
         """
@@ -455,20 +529,22 @@ class Database:
         picking only the latest row per module_index.
         """
         with self.connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT m1.*
-                FROM module_attempts m1
-                INNER JOIN (
-                    SELECT module_index, MAX(id) AS max_id
-                    FROM module_attempts
-                    WHERE roadmap_id = ?
-                    GROUP BY module_index
-                ) m2 ON m1.id = m2.max_id
-                WHERE m1.roadmap_id = ?
-                """,
-                (roadmap_id, roadmap_id),
-            ).fetchall()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT m1.*
+                    FROM module_attempts m1
+                    INNER JOIN (
+                        SELECT module_index, MAX(id) AS max_id
+                        FROM module_attempts
+                        WHERE roadmap_id = %s
+                        GROUP BY module_index
+                    ) m2 ON m1.id = m2.max_id
+                    WHERE m1.roadmap_id = %s
+                    """,
+                    (roadmap_id, roadmap_id),
+                )
+                rows = cur.fetchall()
 
             return {
                 int(row["module_index"]): {
@@ -502,8 +578,9 @@ class Database:
 
     def roadmap_belongs_to_user(self, roadmap_id, user_id):
         with self.connection() as conn:
-            row = conn.execute(
-                "SELECT id FROM roadmaps WHERE id = ? AND user_id = ?",
-                (roadmap_id, user_id),
-            ).fetchone()
-            return row is not None
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM roadmaps WHERE id = %s AND user_id = %s",
+                    (roadmap_id, user_id),
+                )
+                return cur.fetchone() is not None

@@ -12,9 +12,10 @@
 
 ## 2. Tech Stack
 * **Backend:** Python 3, Flask (`>=3.0,<4.0`), Werkzeug Security (password hashing & sessions)
-* **Database:** SQLite (`sqlite3` via `iala/database.py`)
+* **Database:** MySQL 9.5 (`PyMySQL >=1.1,<2.0` + `cryptography` via `iala/database.py`, `utf8mb4_unicode_ci`, InnoDB)
+* **Environment Config:** `python-dotenv >=1.0,<2.0` (loads `.env` or `cred.env`)
 * **Local LLM Integration:** Ollama REST API (`requests >=2.31,<3.0`, default model `qwen2.5:3b` in `iala/config.py`)
-* **PDF Generation:** ReportLab (`reportlab` in `iala/pdf_export.py`)
+* **PDF Generation:** ReportLab (`reportlab >=4.0,<5.0` in `iala/pdf_export.py`)
 * **Frontend:** Jinja2 HTML templates with inline CSS & Vanilla JavaScript (`templates/dashboard.html`, `templates/login.html`, `templates/register.html`)
 * **Testing:** `pytest` (`>=8.0,<9.0`) & Python `unittest` (`tests/`)
 
@@ -23,15 +24,17 @@
 ## 3. What We Are Trying to Achieve (In Progress / Not Achieved Yet)
 We have completed a production-readiness audit of the codebase, **but none of the fixes below have been implemented yet**. Here is what we are trying to achieve and what is currently missing:
 
-1. **Packaging & Test Suite Repair (Not Done Yet)**
-   * *Current gap:* `reportlab` is missing from `requirements.txt`, `tests/test_workflow.py` has 2 failing tests (`_validate` removed, `llm.generate` mock bypassed), and 2 other test files depend on the local `iala.db` (`user_id=3`, `roadmap_id=69`).
-   * *Goal:* Clean `pip install -r requirements.txt` works out of the box, and all tests pass in complete isolation using temporary databases.
+1. **Test Suite Repair (Partially Done — `requirements.txt` Fixed)**
+   * *Done:* Added `reportlab`, `PyMySQL`, `cryptography`, and `python-dotenv` to `requirements.txt`.
+   * *Remaining gap:* `tests/test_workflow.py` still has 2 pre-existing failing tests (`_validate` removed, `llm.generate` mock bypassed), and `test_curriculum_and_diagnostic.py` / `test_quiz_generation.py` depend on seeded MySQL rows (`user_id=3`, `roadmap_id=69`).
+   * *Goal:* All tests pass reliably using isolated fixture data cleaned up after every run.
 2. **Security & Session Hardening (Not Done Yet)**
    * *Current gap:* Full quiz payloads (including correct answers) and seen-question lists live in client-side cookies, `IALA_SECRET_KEY` has a hardcoded fallback, `app.py` runs with `debug=True`, and there is no CSRF protection or rate limiting.
    * *Goal:* Store quiz sessions server-side, require `IALA_SECRET_KEY` in production, disable debug mode by default, add CSRF & rate limiting, and configure a WSGI server (`gunicorn`).
-3. **Concurrency & Multi-Worker Safety (Not Done Yet)**
-   * *Current gap:* Background roadmap generation `JOBS` live in an in-memory Python dict without `user_id` ownership checks, and SQLite runs without `WAL` mode or a busy timeout.
-   * *Goal:* Persist jobs in SQLite with `user_id` ownership enforcement and enable SQLite `WAL` mode so multiple workers/threads operate safely.
+3. **Concurrency & Multi-Worker Safety (Partially Done — Migrated to MySQL)**
+   * *Done:* Replaced SQLite with MySQL 9.5 (InnoDB, foreign keys, `utf8mb4_unicode_ci`) and migrated all 8 tables (395 rows).
+   * *Remaining gap:* Background roadmap generation `JOBS` still live in an in-memory Python dict without `user_id` ownership checks.
+   * *Goal:* Persist jobs in MySQL with `user_id` ownership enforcement so multiple workers operate safely.
 4. **Observability & Correctness (Not Done Yet)**
    * *Current gap:* Silent `except Exception: pass` blocks swallow failures (e.g., Bayesian sync in `module_quiz_grade`), and module quizzes only update the first matching topic instead of all topics in the 2-week module.
    * *Goal:* Replace silent exception swallowing with structured logging and explicit error handling, and sync Bayesian mastery across all topics covered by a module quiz.
@@ -67,6 +70,7 @@ We have completed a production-readiness audit of the codebase, **but none of th
 > All feature additions, removals, and fixes are grouped by date with timestamps (`Asia/Kolkata`, UTC+05:30).
 
 ### 2026-12-30
+* **21:08 IST** — Migrated entire project database from SQLite (`iala.db`) to **MySQL 9.5 only** (`iala` database, `iala_user@127.0.0.1`), converted `iala/database.py` and `iala/config.py` to `PyMySQL`, moved raw SQL queries out of `app.py` and `iala/services.py` into `Database` methods, added `scripts/migrate_sqlite_to_mysql.py`, `.env.example`, and updated `requirements.txt` (`PyMySQL`, `cryptography`, `python-dotenv`, `reportlab`). Verified 100% matching row counts across all 8 tables (395 rows) and smoke-tested all core Flask routes (`200 OK`).
 * **20:54 IST** — Connected local project to GitHub (`https://github.com/Kush459/Intelligent-Adaptive-Learning-Architecture.git`, SHA-256 object format), verified `.gitignore` excludes `cred.env`, `*.env`, and `iala.db`, and pushed initial codebase commit to `main`.
 * **20:29 IST** — Cleaned up `.DS_Store`, `__pycache__/`, `.pytest_cache/`, and redundant `fix_summary.md`; added `.gitignore` to exclude OS metadata, caches, virtualenvs, `.env`, and runtime `*.db` files.
 * **20:27 IST** — Updated `iala.md` Section 3 to clearly mark all production-hardening items as **not achieved yet** (describing current gaps vs. target state).
