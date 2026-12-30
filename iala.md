@@ -24,10 +24,10 @@
 ## 3. What We Are Trying to Achieve (In Progress / Not Achieved Yet)
 We have completed a production-readiness audit of the codebase, **but none of the fixes below have been implemented yet**. Here is what we are trying to achieve and what is currently missing:
 
-1. **Test Suite Repair (Partially Done — `requirements.txt` Fixed)**
-   * *Done:* Added `reportlab`, `PyMySQL`, `cryptography`, and `python-dotenv` to `requirements.txt`.
-   * *Remaining gap:* `tests/test_workflow.py` still has 2 pre-existing failing tests (`_validate` removed, `llm.generate` mock bypassed), and `test_curriculum_and_diagnostic.py` / `test_quiz_generation.py` depend on seeded MySQL rows (`user_id=3`, `roadmap_id=69`).
-   * *Goal:* All tests pass reliably using isolated fixture data cleaned up after every run.
+1. **Test Suite Repair (Mostly Done — `19/19` Passing)**
+   * *Done:* Added `reportlab`, `PyMySQL`, `cryptography`, and `python-dotenv` to `requirements.txt`, fixed both failing tests in `tests/test_workflow.py` (plus the `study_hours_per_day=0` bug in `app.py`), and removed the old `iala.db` backup.
+   * *Remaining gap:* `test_curriculum_and_diagnostic.py` and `test_quiz_generation.py` still read seeded MySQL rows (`user_id=3`, `roadmap_id=69`).
+   * *Goal:* Seed and clean up all test data per run so tests never depend on pre-existing rows.
 2. **Security & Session Hardening (Not Done Yet)**
    * *Current gap:* Full quiz payloads (including correct answers) and seen-question lists live in client-side cookies, `IALA_SECRET_KEY` has a hardcoded fallback, `app.py` runs with `debug=True`, and there is no CSRF protection or rate limiting.
    * *Goal:* Store quiz sessions server-side, require `IALA_SECRET_KEY` in production, disable debug mode by default, add CSRF & rate limiting, and configure a WSGI server (`gunicorn`).
@@ -70,6 +70,7 @@ We have completed a production-readiness audit of the codebase, **but none of th
 > All feature additions, removals, and fixes are grouped by date with timestamps (`Asia/Kolkata`, UTC+05:30).
 
 ### 2026-12-30
+* **21:14 IST** — Created `database/schema.sql` containing the complete MySQL 9.5+ schema (all 8 tables, indexes, and foreign keys), deleted the old `iala.db` backup, fixed the 2 failing tests in `tests/test_workflow.py` (updated to `_validate_curriculum`, mocked `generate_incremental`, verified subtopic resources), and fixed a falsy `0` bug in `app.py` (`/api/roadmaps` and `/api/roadmaps/start`) where `study_hours_per_day=0` was overwritten with `2`. Full suite now passes (`19 passed`).
 * **21:08 IST** — Migrated entire project database from SQLite (`iala.db`) to **MySQL 9.5 only** (`iala` database, `iala_user@127.0.0.1`), converted `iala/database.py` and `iala/config.py` to `PyMySQL`, moved raw SQL queries out of `app.py` and `iala/services.py` into `Database` methods, added `scripts/migrate_sqlite_to_mysql.py`, `.env.example`, and updated `requirements.txt` (`PyMySQL`, `cryptography`, `python-dotenv`, `reportlab`). Verified 100% matching row counts across all 8 tables (395 rows) and smoke-tested all core Flask routes (`200 OK`).
 * **20:54 IST** — Connected local project to GitHub (`https://github.com/Kush459/Intelligent-Adaptive-Learning-Architecture.git`, SHA-256 object format), verified `.gitignore` excludes `cred.env`, `*.env`, and `iala.db`, and pushed initial codebase commit to `main`.
 * **20:29 IST** — Cleaned up `.DS_Store`, `__pycache__/`, `.pytest_cache/`, and redundant `fix_summary.md`; added `.gitignore` to exclude OS metadata, caches, virtualenvs, `.env`, and runtime `*.db` files.

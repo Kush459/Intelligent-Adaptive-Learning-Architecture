@@ -279,12 +279,22 @@ def create_app(test_config=None):
         try:
             payload = request.get_json(force=True)
             diag = session.get("diagnostic", {})
+            study_hours = payload.get("study_hours_per_day")
+            if study_hours is None:
+                study_hours = diag.get("study_hours_per_day")
+            if study_hours is None:
+                study_hours = 2
+            duration_days = payload.get("duration_days")
+            if duration_days is None:
+                duration_days = diag.get("duration_days")
+            if duration_days is None:
+                duration_days = 30
             merged = {
                 "subject": payload.get("subject") or diag.get("subject") or "Machine Learning",
                 "current_level": payload.get("current_level", "beginner"),
                 "target_level": payload.get("target_level", "intermediate"),
-                "study_hours_per_day": payload.get("study_hours_per_day") or diag.get("study_hours_per_day") or 2,
-                "duration_days": payload.get("duration_days") or diag.get("duration_days") or 30,
+                "study_hours_per_day": study_hours,
+                "duration_days": duration_days,
                 "prior_knowledge": payload.get("prior_knowledge") or diag.get("prior_knowledge") or [],
             }
 
@@ -320,12 +330,22 @@ def create_app(test_config=None):
         try:
             payload = request.get_json(force=True)
             diag = session.get("diagnostic", {})
+            study_hours = payload.get("study_hours_per_day")
+            if study_hours is None:
+                study_hours = diag.get("study_hours_per_day")
+            if study_hours is None:
+                study_hours = 2
+            duration_days = payload.get("duration_days")
+            if duration_days is None:
+                duration_days = diag.get("duration_days")
+            if duration_days is None:
+                duration_days = 30
             merged = {
                 "subject": payload.get("subject") or diag.get("subject") or "Machine Learning",
                 "current_level": payload.get("current_level", "beginner"),
                 "target_level": payload.get("target_level", "intermediate"),
-                "study_hours_per_day": payload.get("study_hours_per_day") or diag.get("study_hours_per_day") or 2,
-                "duration_days": payload.get("duration_days") or diag.get("duration_days") or 30,
+                "study_hours_per_day": study_hours,
+                "duration_days": duration_days,
                 "prior_knowledge": payload.get("prior_knowledge") or diag.get("prior_knowledge") or [],
             }
 

@@ -1,6 +1,9 @@
 import unittest
 import uuid
+from unittest.mock import patch
+
 from app import create_app
+from iala.models import LearnerProfile
 
 
 class WorkflowTests(unittest.TestCase):
@@ -8,8 +11,6 @@ class WorkflowTests(unittest.TestCase):
         self.email = f"test-{uuid.uuid4().hex[:8]}@example.com"
         flask_app = create_app()
         self.service = flask_app.extensions["iala_service"]
-        llm = self.service.llm
-        llm.generate = lambda profile: (llm._fallback(profile), "test fallback")
         self.app = flask_app.test_client()
         registration = self.app.post(
             "/",
@@ -38,15 +39,66 @@ class WorkflowTests(unittest.TestCase):
                     cur.execute("DELETE FROM users WHERE id = %s", (uid,))
 
     def test_zero_hours_and_adaptive_quiz_workflow(self):
-        response = self.app.post("/api/roadmaps", json={"subject":"Machine Learning","current_level":"beginner","target_level":"intermediate","study_hours_per_day":0,"duration_days":30})
-        self.assertEqual(response.status_code, 201); roadmap = response.get_json()
-        self.assertEqual(len(roadmap["original_roadmap"][0]["resources"]), 3)
+        def fake_generate(client, profile, knowledge_state=None, progress_callback=None):
+            topics, learner_analysis, prereq_map = client._fallback(profile, knowledge_state)
+            return topics, "test fallback", learner_analysis, prereq_map
+
+        with patch("iala.services.generate_incremental", side_effect=fake_generate):
+            response = self.app.post(
+                "/api/roadmaps",
+                json={
+                    "subject": "Machine Learning",
+                    "current_level": "beginner",
+                    "target_level": "intermediate",
+                    "study_hours_per_day": 0,
+                    "duration_days": 30,
+                },
+            )
+        self.assertEqual(response.status_code, 201)
+        roadmap = response.get_json()
+        first_topic = roadmap["original_roadmap"][0]
+        first_subtopic = first_topic["days"][0]["subtopics"][0]
+        self.assertGreaterEqual(len(first_subtopic["resources"]), 3)
         self.assertTrue(roadmap["optimized"]["capacity_warning"])
-        quiz = self.app.post(f"/api/roadmaps/{roadmap['roadmap_id']}/quiz", json={"topic_id":"topic_01","score":10,"total":10})
-        self.assertEqual(quiz.status_code, 200); self.assertGreater(quiz.get_json()["posterior_mastery"], .5)
+
+        quiz = self.app.post(
+            f"/api/roadmaps/{roadmap['roadmap_id']}/quiz",
+            json={"topic_id": first_topic["topic_id"], "score": 10, "total": 10},
+        )
+        self.assertEqual(quiz.status_code, 200)
+        self.assertGreater(quiz.get_json()["posterior_mastery"], 0.5)
 
     def test_empty_and_duplicate_llm_structures_are_rejected(self):
-        client = create_app().extensions["iala_service"].llm
-        with self.assertRaises(ValueError): client._validate({"topics": []})
-        topic = {"title":"A","description":"x","difficulty":1,"estimated_hours":1}
-        with self.assertRaises(ValueError): client._validate({"topics":[topic, topic]})
+        client = self.service.llm
+        profile = LearnerProfile(
+            subject="Machine Learning",
+            current_level="beginner",
+            target_level="intermediate",
+            study_hours_per_day=2.0,
+            duration_days=2,
+        )
+        with self.assertRaises(ValueError):
+            client._validate_curriculum({"weeks": []}, profile, None)
+
+        day_one = {
+            "day_number": 1,
+            "title": "Day 1",
+            "goal": "Intro",
+            "subtopics": [
+                {
+                    "title": "Python Variables",
+                    "description": "Learn variables",
+                    "estimated_hours": 1.0,
+                    "learning_objectives": ["Use variables"],
+                    "resources": [],
+                    "practice_tasks": ["Create variables"],
+                }
+            ],
+            "checkpoint": "Done",
+        }
+        with self.assertRaises(ValueError):
+            client._validate_curriculum(
+                {"weeks": [{"week_number": 1, "week_title": "Week 1", "days": [day_one, day_one]}]},
+                profile,
+                None,
+            )
